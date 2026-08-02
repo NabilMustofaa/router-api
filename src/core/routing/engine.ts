@@ -1,6 +1,9 @@
-import { ChatRequest } from '../types/index.js';
-import { config, modelMappings, rules, UpstreamModel } from '../config/index.js';
-import { registry } from '../providers/index.js';
+import { ChatRequest } from '../../types/index.js';
+import { config, modelMappings, rules, UpstreamModel } from '../../shared/config/index.js';
+import { registry } from '../provider/index.js';
+
+import { Engine } from '../runtime/index.js';
+import { HealthStatus } from '../../types/index.js';
 
 export interface RoutingDecision {
   modelId: string;
@@ -16,7 +19,24 @@ function isProviderConfigured(providerId: string): boolean {
   return false;
 }
 
-export class RoutingEngine {
+export class RoutingEngine implements Engine {
+  readonly id = 'routing';
+
+  async initialize(): Promise<void> {
+    console.log('[RoutingEngine] Routing engine initialized.');
+  }
+
+  async start(): Promise<void> {
+    console.log('[RoutingEngine] Routing engine started.');
+  }
+
+  async stop(): Promise<void> {
+    console.log('[RoutingEngine] Routing engine stopped.');
+  }
+
+  async health(): Promise<HealthStatus> {
+    return { component: 'routing', status: 'UP' };
+  }
   /**
    * Analyze the messages payload to check for attached images
    */
