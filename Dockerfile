@@ -13,7 +13,7 @@ COPY package*.json tsconfig.json ./
 RUN npm install
 COPY src ./src
 RUN npm run build
-RUN cp src/config/rules.json dist/config/rules.json
+RUN cp src/shared/config/rules.json dist/shared/config/rules.json
 
 # Remove development dependencies, keeping only compiled native production dependencies
 RUN npm prune --omit=dev

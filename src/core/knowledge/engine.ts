@@ -1,11 +1,31 @@
-import { db } from '../db/client.js';
-import { sessionSummaries } from '../db/schema.js';
+import { db } from '../storage/client.js';
+import { sessionSummaries } from '../storage/schema.js';
 import { eq } from 'drizzle-orm';
-import { Message } from '../types/index.js';
-import { registry } from '../providers/index.js';
+import { Message } from '../../types/index.js';
+import { registry } from '../provider/index.js';
 import { routingEngine } from '../routing/engine.js';
 
-export class GraphifyEngine {
+import { Engine } from '../runtime/index.js';
+import { HealthStatus } from '../../types/index.js';
+
+export class GraphifyEngine implements Engine {
+  readonly id = 'knowledge';
+
+  async initialize(): Promise<void> {
+    console.log('[GraphifyEngine] Knowledge engine initialized.');
+  }
+
+  async start(): Promise<void> {
+    console.log('[GraphifyEngine] Knowledge engine started.');
+  }
+
+  async stop(): Promise<void> {
+    console.log('[GraphifyEngine] Knowledge engine stopped.');
+  }
+
+  async health(): Promise<HealthStatus> {
+    return { component: 'knowledge', status: 'UP' };
+  }
   /**
    * Retrieve session summary from SQLite database
    */
@@ -53,7 +73,7 @@ export class GraphifyEngine {
       const previousSummary = (await this.retrieveSummary(sessionId)) || 'No prior summary.';
       
       // Resolve provider for cheap background reasoning using general model
-      const decision = routingEngine.routeChat({ model: 'llama-3-8b', messages: [] });
+      const decision = routingEngine.routeChat({ id: 'summary-job', model: 'llama-3-8b', messages: [], stream: false });
       const provider = registry.get(decision.providerId);
       
       if (!provider) {
@@ -67,11 +87,29 @@ Assistant: "${assistantMsg}"
 Write a concise, 1-2 sentence updated summary capturing key details and facts. Just output the raw summary. Do not include any introductory phrase.`;
 
       const summaryResponse = await provider.chat({
-        model: decision.modelId,
-        messages: [{ role: 'user', content: summaryPrompt }],
-      }, decision.upstreamModelId);
+        request: {
+          id: 'summary-task',
+          model: decision.modelId,
+          messages: [{ role: 'user', content: summaryPrompt }],
+          stream: false,
+        },
+        routing: {
+          providerId: decision.providerId,
+          modelId: decision.modelId,
+          capabilities: [],
+          fallbackProviders: [],
+          stream: false,
+          upstreamModelId: decision.upstreamModelId,
+        },
+        context: {
+          summary: previousSummary,
+          entities: [],
+          relations: [],
+          memories: [],
+        },
+      });
 
-      const newSummary = summaryResponse.choices[0].message.content.trim();
+      const newSummary = summaryResponse.content.trim();
 
       // Upsert summary to SQLite database
       const existing = await this.retrieveSummary(sessionId);

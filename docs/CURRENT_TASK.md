@@ -8,7 +8,7 @@
 
 # Current Sprint
 
-Sprint 4 — Graphify V1
+Phase 2: Decoupled Runtime & Plugins
 
 Status:
 
@@ -18,7 +18,7 @@ Status:
 
 # Sprint Goal
 
-Implement SQLite-backed conversation summarization memory and context injection.
+Complete Phase 2 implementation: decoupled architectural layout, dynamic loaders, SDK contracts, and lifecycle orchestration.
 
 ---
 

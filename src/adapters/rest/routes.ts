@@ -1,9 +1,17 @@
 import { FastifyInstance, FastifyPluginAsync } from 'fastify';
-import { ChatRequest, EmbeddingRequest, ChatResponse, ChatChunkResponse } from '../types/index.js';
-import { registry } from '../providers/index.js';
-import { modelMappings, config } from '../config/index.js';
-import { routingEngine } from '../routing/engine.js';
-import { graphifyEngine } from '../graphify/engine.js';
+import { 
+  ChatRequest, 
+  EmbeddingRequest, 
+  OpenAIChatResponse, 
+  ChatChunkResponse,
+  ProviderRequest,
+  OpenAIEmbeddingResponse
+} from '../../types/index.js';
+import { registry } from '../../core/provider/index.js';
+import { modelMappings, config } from '../../shared/config/index.js';
+import { routingEngine } from '../../core/routing/engine.js';
+import { graphifyEngine } from '../../core/knowledge/engine.js';
+import { runtime } from '../../core/runtime/index.js';
 
 function isProviderConfigured(providerId: string): boolean {
   if (providerId === 'groq') return !!config.groqApiKey;
@@ -15,24 +23,11 @@ function isProviderConfigured(providerId: string): boolean {
 export const apiRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   // GET /health
   fastify.get('/health', async (_request, _reply) => {
-    const providers = registry.getAll();
-    const healthStatus: Record<string, any> = {};
-    let overallStatus = 'UP';
-
-    for (const provider of providers) {
-      if (isProviderConfigured(provider.id)) {
-        const health = await provider.health();
-        healthStatus[provider.id] = health;
-        if (health.status === 'DOWN') {
-          overallStatus = 'DEGRADED';
-        }
-      }
-    }
-
+    const health = await runtime.getHealth();
     return {
-      status: overallStatus,
+      status: health.status,
       timestamp: Date.now(),
-      providers: healthStatus,
+      providers: health.details.provider?.details || {},
     };
   });
 
@@ -70,9 +65,11 @@ export const apiRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
       const lastUserMsg = request.body.messages.filter((m) => m.role === 'user').pop()?.content || '';
 
       // Load and inject memory summary
+      let summary = '';
       if (sessionId) {
-        const summary = await graphifyEngine.retrieveSummary(sessionId);
-        if (summary) {
+        const retrieved = await graphifyEngine.retrieveSummary(sessionId);
+        if (retrieved) {
+          summary = retrieved;
           request.body.messages = graphifyEngine.injectSummary(request.body.messages, summary);
         }
       }
@@ -80,7 +77,7 @@ export const apiRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
       // 1. Let the routing engine make the initial decision
       const decision = routingEngine.routeChat(request.body);
       let providerId = decision.providerId;
-      let upstreamModelId = decision.upstreamModelId;
+      let upstreamModelId = decision.upstreamModelId || '';
       const modelId = decision.modelId;
 
       let provider = registry.get(providerId);
@@ -110,6 +107,25 @@ export const apiRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
         try {
           fastify.log.info(`Routing request to provider: ${providerId} using upstream model: ${upstreamModelId} (Intent: ${decision.intent})`);
           
+          // Build ProviderRequest domain object
+          const providerRequest: ProviderRequest = {
+            request: request.body,
+            routing: {
+              providerId,
+              modelId,
+              capabilities: [],
+              fallbackProviders: [],
+              stream: !!stream,
+              upstreamModelId,
+            },
+            context: {
+              summary: summary || '',
+              entities: [],
+              relations: [],
+              memories: [],
+            },
+          };
+
           if (stream) {
             reply.raw.writeHead(200, {
               'Content-Type': 'text/event-stream',
@@ -122,7 +138,7 @@ export const apiRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
             let isFirst = true;
             let fullContent = '';
 
-            const generator = provider.stream(request.body, upstreamModelId);
+            const generator = provider.stream(providerRequest);
             
             for await (const chunk of generator) {
               if (chunk.content) {
@@ -140,7 +156,7 @@ export const apiRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
                       ? { role: 'assistant', content: chunk.content } 
                       : { content: chunk.content },
                     logprobs: null,
-                    finish_reason: chunk.finishReason,
+                    finish_reason: (chunk.finishReason as any) || null,
                   },
                 ],
               };
@@ -159,18 +175,41 @@ export const apiRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
             }
             return;
           } else {
-            const response = await provider.chat(request.body, upstreamModelId);
-            response.model = decision.modelId; // Echo resolved model ID
+            const response = await provider.chat(providerRequest);
+            
+            // Map ProviderResponse to OpenAI ChatResponse
+            const openAIResponse: OpenAIChatResponse = {
+              id: `chatcmpl-${Math.random().toString(36).substring(2, 11)}`,
+              object: 'chat.completion',
+              created: Math.floor(Date.now() / 1000),
+              model: response.model,
+              choices: [
+                {
+                  index: 0,
+                  message: {
+                    role: 'assistant',
+                    content: response.content,
+                  },
+                  logprobs: null,
+                  finish_reason: (response.finishReason as any) || 'stop',
+                },
+              ],
+              usage: {
+                prompt_tokens: response.usage.promptTokens,
+                completion_tokens: response.usage.completionTokens,
+                total_tokens: response.usage.totalTokens,
+              },
+            };
 
             // Trigger background summary update
-            const assistantMsg = response.choices?.[0]?.message?.content || '';
+            const assistantMsg = response.content || '';
             if (sessionId && lastUserMsg && assistantMsg) {
               graphifyEngine.updateSummary(sessionId, lastUserMsg, assistantMsg).catch((err) => {
                 fastify.log.error(`[Graphify] Background summary update error: ${err.message || err}`);
               });
             }
 
-            return response;
+            return openAIResponse;
           }
         } catch (err: any) {
           fastify.log.error(`Call to provider ${providerId} failed: ${err.message || err}`);
@@ -179,7 +218,7 @@ export const apiRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
           if (fallback) {
             fastify.log.warn(`Failing over to next provider: ${fallback.providerId} using upstream model: ${fallback.upstreamModelId}`);
             providerId = fallback.providerId;
-            upstreamModelId = fallback.upstreamModelId;
+            upstreamModelId = fallback.upstreamModelId || '';
             provider = registry.get(providerId);
             continue;
           } else {
@@ -245,8 +284,24 @@ export const apiRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
     const provider = registry.get(upstream.providerId)!;
 
     try {
-      const response = await provider.embeddings!(request.body, upstream.upstreamModelId);
-      return response;
+      const inputs = Array.isArray(input) ? input : [input];
+      const vectors = await provider.embeddings!(inputs, upstream.upstreamModelId);
+      
+      const openAIEmbeddingResponse: OpenAIEmbeddingResponse = {
+        object: 'list',
+        data: vectors.map((vec, index) => ({
+          object: 'embedding',
+          index,
+          embedding: vec,
+        })),
+        model: request.body.model,
+        usage: {
+          prompt_tokens: 0,
+          total_tokens: 0,
+        },
+      };
+
+      return openAIEmbeddingResponse;
     } catch (err: any) {
       fastify.log.error(err);
       reply.status(502);
