@@ -11,6 +11,7 @@ export const config = {
   groqApiKey: process.env.GROQ_API_KEY || '',
   openrouterApiKey: process.env.OPENROUTER_API_KEY || '',
   ollamaHost: process.env.OLLAMA_HOST || (process.env.IS_DOCKER === 'true' ? 'http://host.docker.internal:11434' : 'http://127.0.0.1:11434'),
+  routerApiKey: process.env.ROUTER_API_KEY || '',
 };
 
 export interface UpstreamModel {

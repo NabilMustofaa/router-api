@@ -21,31 +21,128 @@ function isProviderConfigured(providerId: string): boolean {
 }
 
 export const apiRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
+  // Authorization Hook
+  fastify.addHook('onRequest', async (request, reply) => {
+    // Public routes bypass check
+    if (request.url === '/health') {
+      return;
+    }
+
+    const expectedKey = config.routerApiKey;
+    if (!expectedKey) {
+      // Bypassed if no API Key is configured in environment
+      return;
+    }
+
+    const authHeader = request.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      reply.status(401).send({
+        error: {
+          type: 'invalid_request_error',
+          message: 'Unauthorized: Missing or invalid Authorization header style. Must be: "Bearer <token>"',
+          code: 'UNAUTHORIZED',
+        },
+      });
+      return;
+    }
+
+    const token = authHeader.substring(7).trim();
+    if (token !== expectedKey) {
+      reply.status(401).send({
+        error: {
+          type: 'invalid_request_error',
+          message: 'Unauthorized: Invalid Router API key.',
+          code: 'UNAUTHORIZED',
+        },
+      });
+      return;
+    }
+  });
+
   // GET /health
   fastify.get('/health', async (_request, _reply) => {
-    const health = await runtime.getHealth();
     return {
-      status: health.status,
-      timestamp: Date.now(),
-      providers: health.details.provider?.details || {},
+      status: runtime.getState() === 'FAILED' ? 'DOWN' : 'UP',
+      version: '1.0.0',
+      uptime: Math.floor(process.uptime()),
     };
   });
 
   // GET /v1/models
   fastify.get('/v1/models', async (_request, _reply) => {
+    const providers = registry.getAll();
+    const allModels: any[] = [];
+
+    for (const provider of providers) {
+      if (isProviderConfigured(provider.metadata.id)) {
+        try {
+          const models = await provider.listModels();
+          for (const m of models) {
+            allModels.push({
+              id: m.id,
+              object: 'model',
+              created: 1718582400,
+              owned_by: m.provider,
+              provider: m.provider,
+              capabilities: m.capabilities,
+            });
+          }
+        } catch (err: any) {
+          fastify.log.error(`Failed to list models for provider ${provider.metadata.id}: ${err.message || err}`);
+        }
+      }
+    }
+
+    // Fallback: If no provider lists any models, fallback to mapping models
+    if (allModels.length === 0) {
+      for (const mapping of modelMappings) {
+        allModels.push({
+          id: mapping.id,
+          object: 'model',
+          created: 1718582400,
+          owned_by: 'system',
+        });
+      }
+    }
+
     return {
       object: 'list',
-      data: modelMappings.map((m) => ({
-        id: m.id,
-        object: 'model',
-        created: 1718582400,
-        owned_by: 'system',
-      })),
+      data: allModels,
+    };
+  });
+
+  // GET /v1/providers
+  fastify.get('/v1/providers', async (_request, _reply) => {
+    const providers = registry.getAll();
+    const result: any[] = [];
+
+    for (const provider of providers) {
+      if (isProviderConfigured(provider.metadata.id)) {
+        try {
+          const health = await provider.health();
+          result.push({
+            id: provider.metadata.id,
+            status: health.status,
+            latency: health.latency,
+          });
+        } catch {
+          result.push({
+            id: provider.metadata.id,
+            status: 'DOWN',
+            latency: 0,
+          });
+        }
+      }
+    }
+
+    return {
+      providers: result,
     };
   });
 
   // POST /v1/chat/completions
   fastify.post<{ Body: ChatRequest }>('/v1/chat/completions', async (request, reply) => {
+    const startTime = Date.now();
     const { messages, stream } = request.body;
 
     if (!messages || messages.length === 0) {
@@ -126,11 +223,20 @@ export const apiRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
             },
           };
 
+          const isFallbackTriggered = providerId !== decision.providerId;
+
           if (stream) {
+            const latency = Date.now() - startTime;
             reply.raw.writeHead(200, {
               'Content-Type': 'text/event-stream',
               'Cache-Control': 'no-cache',
               'Connection': 'keep-alive',
+              'X-Provider': providerId,
+              'X-Model': modelId,
+              'X-Latency': latency.toString(),
+              'X-Router-Version': '1.0.0',
+              'X-Fallback': isFallbackTriggered.toString(),
+              'X-Knowledge-Hit': (!!summary).toString(),
             });
 
             const chunkId = `chatcmpl-${Math.random().toString(36).substring(2, 11)}`;
@@ -177,6 +283,14 @@ export const apiRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
           } else {
             const response = await provider.chat(providerRequest);
             
+            const latency = Date.now() - startTime;
+            reply.header('X-Provider', providerId);
+            reply.header('X-Model', modelId);
+            reply.header('X-Latency', latency.toString());
+            reply.header('X-Router-Version', '1.0.0');
+            reply.header('X-Fallback', isFallbackTriggered.toString());
+            reply.header('X-Knowledge-Hit', (!!summary).toString());
+
             // Map ProviderResponse to OpenAI ChatResponse
             const openAIResponse: OpenAIChatResponse = {
               id: `chatcmpl-${Math.random().toString(36).substring(2, 11)}`,
@@ -240,6 +354,7 @@ export const apiRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
 
   // POST /v1/embeddings
   fastify.post<{ Body: EmbeddingRequest }>('/v1/embeddings', async (request, reply) => {
+    const startTime = Date.now();
     const { model, input } = request.body;
 
     if (!input) {
@@ -287,6 +402,12 @@ export const apiRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
       const inputs = Array.isArray(input) ? input : [input];
       const vectors = await provider.embeddings!(inputs, upstream.upstreamModelId);
       
+      const latency = Date.now() - startTime;
+      reply.header('X-Provider', upstream.providerId);
+      reply.header('X-Model', model);
+      reply.header('X-Latency', latency.toString());
+      reply.header('X-Router-Version', '1.0.0');
+
       const openAIEmbeddingResponse: OpenAIEmbeddingResponse = {
         object: 'list',
         data: vectors.map((vec, index) => ({
