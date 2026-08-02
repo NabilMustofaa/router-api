@@ -1,0 +1,11 @@
+node_modules
+dist
+sqlite.db
+sqlite.db-journal
+sqlite.db-wal
+drizzle
+.env
+.git
+.github
+.gitignore
+*.md

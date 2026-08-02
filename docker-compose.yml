@@ -1,0 +1,22 @@
+version: '3.8'
+
+services:
+  ai-router:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ai-router
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - DATABASE_URL=/data/sqlite.db
+      - IS_DOCKER=true
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+    volumes:
+      - ai-router-data:/data
+    restart: unless-stopped
+
+volumes:
+  ai-router-data:
