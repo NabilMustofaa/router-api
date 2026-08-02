@@ -8,7 +8,7 @@
 
 # Current Sprint
 
-Phase 2: Decoupled Runtime & Plugins
+Phase 3: Ecosystem, Authentication & Observability
 
 Status:
 
@@ -18,7 +18,7 @@ Status:
 
 # Sprint Goal
 
-Complete Phase 2 implementation: decoupled architectural layout, dynamic loaders, SDK contracts, and lifecycle orchestration.
+Implement Bearer Token Authentication, Observability Headers, and dynamic aggregation registries.
 
 ---
 

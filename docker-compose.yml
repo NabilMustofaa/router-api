@@ -14,6 +14,7 @@ services:
       - IS_DOCKER=true
       - GROQ_API_KEY=${GROQ_API_KEY}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+      - ROUTER_API_KEY=my-secure-key
     volumes:
       - ai-router-data:/data
     restart: unless-stopped
