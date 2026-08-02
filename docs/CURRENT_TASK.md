@@ -8,19 +8,17 @@
 
 # Current Sprint
 
-Sprint 1 — Project Bootstrap
+Sprint 4 — Graphify V1
 
 Status:
 
-🟡 In Progress
+🟢 Completed
 
 ---
 
 # Sprint Goal
 
-Build the minimum project structure and expose OpenAI-compatible endpoints.
-
-No business logic yet.
+Implement SQLite-backed conversation summarization memory and context injection.
 
 ---
 
@@ -28,12 +26,12 @@ No business logic yet.
 
 ## Project Setup
 
-- [ ] Initialize Node.js project
-- [ ] Configure TypeScript
-- [ ] Configure Fastify
-- [ ] Configure Drizzle ORM
-- [ ] Configure ESLint
-- [ ] Configure Prettier
+- [x] Initialize Node.js project
+- [x] Configure TypeScript
+- [x] Configure Fastify
+- [x] Configure Drizzle ORM
+- [x] Configure ESLint
+- [x] Configure Prettier
 
 ---
 
@@ -65,10 +63,10 @@ utils/
 
 Implement:
 
-- [ ] GET /health
-- [ ] GET /v1/models
-- [ ] POST /v1/chat/completions
-- [ ] POST /v1/embeddings
+- [x] GET /health
+- [x] GET /v1/models
+- [x] POST /v1/chat/completions
+- [x] POST /v1/embeddings
 
 Responses may be mocked.
 

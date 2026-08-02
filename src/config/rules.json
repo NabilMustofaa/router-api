@@ -1,0 +1,40 @@
+{
+  "coding": [
+    "code",
+    "python",
+    "javascript",
+    "typescript",
+    "html",
+    "css",
+    "bug",
+    "error",
+    "compile",
+    "function",
+    "class",
+    "programming",
+    "database",
+    "sql"
+  ],
+  "reasoning": [
+    "think",
+    "reason",
+    "prove",
+    "math",
+    "logic",
+    "calculate",
+    "solve",
+    "explain step-by-step",
+    "derivation",
+    "proof"
+  ],
+  "vision": [
+    "image",
+    "picture",
+    "photo",
+    "look",
+    "see",
+    "describe",
+    "ocr",
+    "read from image"
+  ]
+}
